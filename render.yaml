@@ -1,0 +1,122 @@
+# Blueprint de Render: https://render.com/docs/blueprint-spec
+databases:
+  - name: traffic-db
+    databaseName: traffic
+    user: traffic
+    plan: free
+    region: oregon
+
+envVarGroups:
+  - name: traffic-shared
+    envVars:
+      - key: RABBIT_HOST
+        value: rabbitmq
+      - key: RABBIT_USER
+        value: traffic
+      - key: PG_DB
+        value: traffic
+      - key: PG_USER
+        value: traffic
+
+services:
+  - type: pserv
+    name: rabbitmq
+    runtime: image
+    image:
+      url: docker.io/library/rabbitmq:3.13-management
+    plan: starter
+    region: oregon
+    envVars:
+      - key: RABBITMQ_DEFAULT_USER
+        value: traffic
+      - key: RABBITMQ_DEFAULT_PASS
+        generateValue: true
+
+  - type: web
+    name: traffic-dashboard
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerCommand: sh -c "python init_db.py && python dashboard.py"
+    healthCheckPath: /
+    envVars:
+      - fromGroup: traffic-shared
+      - key: RABBIT_PASS
+        fromService: {type: pserv, name: rabbitmq, envVarKey: RABBITMQ_DEFAULT_PASS}
+      - key: PORT
+        value: "8000"
+      - key: PG_HOST
+        fromDatabase: {name: traffic-db, property: host}
+      - key: PG_PASS
+        fromDatabase: {name: traffic-db, property: password}
+
+  - type: worker
+    name: traffic-worker-1
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python worker.py
+    envVars:
+      - fromGroup: traffic-shared
+      - key: RABBIT_PASS
+        fromService: {type: pserv, name: rabbitmq, envVarKey: RABBITMQ_DEFAULT_PASS}
+      - key: WORK_MS
+        value: "15"
+      - key: PREFETCH
+        value: "10"
+      - key: PG_HOST
+        fromDatabase: {name: traffic-db, property: host}
+      - key: PG_PASS
+        fromDatabase: {name: traffic-db, property: password}
+
+  - type: worker
+    name: traffic-worker-2
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python worker.py
+    envVars:
+      - fromGroup: traffic-shared
+      - key: RABBIT_PASS
+        fromService: {type: pserv, name: rabbitmq, envVarKey: RABBITMQ_DEFAULT_PASS}
+      - key: WORK_MS
+        value: "15"
+      - key: PREFETCH
+        value: "10"
+      - key: PG_HOST
+        fromDatabase: {name: traffic-db, property: host}
+      - key: PG_PASS
+        fromDatabase: {name: traffic-db, property: password}
+
+  # Simulador: no corre solo (fecha inexistente); lanzar con "Trigger Run"
+  - type: cron
+    name: traffic-simulator
+    runtime: docker
+    plan: starter
+    region: oregon
+    schedule: "0 0 31 2 *"
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python simulator.py
+    envVars:
+      - fromGroup: traffic-shared
+      - key: RABBIT_PASS
+        fromService: {type: pserv, name: rabbitmq, envVarKey: RABBITMQ_DEFAULT_PASS}
+      - key: SENSORS_PER_ROAD
+        value: "5"
+      - key: INTERVAL
+        value: "1.0"
+      - key: DURATION
+        value: "60"
+      - key: P_CONGESTION
+        value: "0.01"
+      - key: P_ACCIDENT
+        value: "0.003"
+      - key: DUP_PROB
+        value: "0.01"
+      - key: PG_HOST
+        fromDatabase: {name: traffic-db, property: host}
+      - key: PG_PASS
+        fromDatabase: {name: traffic-db, property: password}
